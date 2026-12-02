@@ -1,6 +1,6 @@
 """
 ╔══════════════════════════════════════════════════════════════════════╗
-║                    CIEL BRAIN v95 — PRO REBUILD                     ║
+║                    CIEL BRAIN v96 — PRO REBUILD                     ║
 ║  AI:      Groq REST (primary) → Gemini REST (fallback) — NO SDK     ║
 ║           AI always injected with LIVE price data before answering  ║
 ║  Data:    DexScreener ALL endpoints + CoinGecko + GoPlus            ║
@@ -62,7 +62,7 @@ logger = logging.getLogger(__name__)
 flask_app = Flask(__name__)
 
 @flask_app.route("/")
-def _root(): return "💠 Ciel Brain v95", 200
+def _root(): return "💠 Ciel Brain v96", 200
 
 @flask_app.route("/health")
 def _health(): return "OK", 200
@@ -414,6 +414,10 @@ xp_db:           Dict[str, int]  = {}
 user_settings:   Dict[str, dict] = {}
 user_wallets:    Dict[str, str]  = {}
 tracked_wallets: Dict[str, dict] = {}
+# v96: Web3 opportunity radar
+OPPS_ON: bool = True
+seen_opps: set = set()
+_opps_cache: List[dict] = []
 knowledge_base:  List[str]       = []
 reminders:       List[dict]      = []
 group_messages:  list            = []
@@ -563,6 +567,8 @@ async def _save():
             "user_settings": user_settings,
             "user_wallets": user_wallets,
             "tracked_wallets": tracked_wallets,
+            "opps_on": OPPS_ON,
+            "seen_opps": list(seen_opps)[-2500:],
             "knowledge_base": knowledge_base,
             "reminders": reminders,
             "seen_alert_ids": list(seen_alert_ids.keys())[-3000:],
@@ -704,6 +710,9 @@ async def _load():
         user_settings   = d.get("user_settings", {})
         user_wallets    = d.get("user_wallets", {})
         tracked_wallets = d.get("tracked_wallets", {})
+        global OPPS_ON, seen_opps
+        OPPS_ON = bool(d.get("opps_on", True))
+        seen_opps = set(d.get("seen_opps", []) or [])
         knowledge_base  = d.get("knowledge_base", [])
         reminders       = d.get("reminders", [])
         global wallet_registry
@@ -5212,7 +5221,7 @@ async def start(u: Update, c: ContextTypes.DEFAULT_TYPE):
             + [list(r) for r in markup.inline_keyboard]
         )
     await (u.message or u.effective_message).reply_text(
-        f"\U0001f4a0 *CIEL BRAIN v95*\n"
+        f"\U0001f4a0 *CIEL BRAIN v96*\n"
         f"\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\n"
         f"_Yo {name}! Your Solana alpha intelligence bot is live._\n\n"
         f"Tap any button below or type `/` to browse all commands in the menu bar."
@@ -5252,7 +5261,7 @@ async def help_cmd(u: Update, c: ContextTypes.DEFAULT_TYPE):
         ],
     ])
     await u.effective_message.reply_text(
-        "\U0001f4a0 *CIEL BRAIN v95 — COMMANDS*\n"
+        "\U0001f4a0 *CIEL BRAIN v96 — COMMANDS*\n"
         "\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\n"
         "Tap a category \U0001f447 to see its commands.\n"
         "Or type `/` in the chat bar to tap any command directly.",
@@ -6281,7 +6290,7 @@ async def ping_cmd(u: Update, c: ContextTypes.DEFAULT_TYPE):
     t   = time.time()
     msg = await u.effective_message.reply_text("🏓")
     ms  = int((time.time() - t) * 1000)
-    await msg.edit_text(f"🏓 *Pong!* {ms}ms — Ciel Brain v95 alive.", parse_mode="Markdown")
+    await msg.edit_text(f"🏓 *Pong!* {ms}ms — Ciel Brain v96 alive.", parse_mode="Markdown")
 
 async def price_cmd(u: Update, c: ContextTypes.DEFAULT_TYPE):
     """
@@ -6677,7 +6686,7 @@ async def status_cmd(u: Update, c: ContextTypes.DEFAULT_TYPE):
     def _esc(s): return _re_st.sub(r'([*_`\[\]\]()~>#+=|{}.-])', r'\\\1', str(s))
 
     status_text = (
-        f"\u2699\ufe0f *CIEL BRAIN v95 STATUS*\n"
+        f"\u2699\ufe0f *CIEL BRAIN v96 STATUS*\n"
         f"\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\n"
         f"{_esc(ai_live)}\n"
         f"  Groq key: {_esc(groq_key)}\n"
@@ -8507,6 +8516,179 @@ def _extract_txn_mint(txn) -> str:
         return next(iter(cands), "")
     except Exception:
         return ""
+
+
+# ═══ v96: WEB3 OPPORTUNITY RADAR ═══
+_OPP_JOBS_FEED = "https://cryptojobslist.com/rss"
+_OPP_NEWS_KEYS = ("airdrop", "giveaway", "give away", "free mint",
+                  "points program", "airdrop quest")
+_OPP_SHORTENERS = ("bit.ly", "t.co", "tinyurl.com", "goo.gl", "cutt.ly", "shorturl.at",
+                   "rebrand.ly", "is.gd", "buff.ly", "ow.ly", "rb.gy")
+_OPP_SAFE = ("cryptojobslist.com", "coindesk.com", "cointelegraph.com", "decrypt.co",
+             "theblock.co", "dlnews.com", "airdrops.io", "airdropalert.com")
+
+
+def _opp_safe(url: str) -> bool:
+    """v96: whitelisted source domains only — airdrop links are the #1 wallet drainer."""
+    try:
+        from urllib.parse import urlparse
+        u = urlparse(url or "")
+        if u.scheme != "https" or not u.netloc:
+            return False
+        host = u.netloc.lower().split(":")[0]
+        if any(host == s or host.endswith("." + s) for s in _OPP_SHORTENERS):
+            return False
+        return any(host == d or host.endswith("." + d) for d in _OPP_SAFE)
+    except Exception:
+        return False
+
+
+def _opp_classify(title: str, desc: str = "", default: str = "opp") -> str:
+    blob = f"{title} {desc}".lower()
+    if "giveaway" in blob or "give away" in blob:
+        return "giveaway"
+    if "hiring" in blob or "job" in blob or "we're looking for" in blob:
+        return "job"
+    if "airdrop" in blob:
+        return "airdrop"
+    if "quest" in blob or "points" in blob or "testnet" in blob:
+        return "quest"
+    return default
+
+
+async def _opp_fetch_jobs() -> List[dict]:
+    out: List[dict] = []
+    try:
+        async with aiohttp.ClientSession() as s:
+            async with s.get(_OPP_JOBS_FEED, headers={"User-Agent": "Mozilla/5.0 (CielBot/1.0)"},
+                             timeout=aiohttp.ClientTimeout(total=15), allow_redirects=True) as r:
+                if r.status != 200:
+                    return out
+                txt = await r.text()
+        root = ET.fromstring(txt)
+        for it in root.findall(".//item")[:40]:
+            title = (it.findtext("title") or "").strip()
+            link = (it.findtext("link") or "").strip()
+            desc = (it.findtext("description") or "")[:160]
+            pub = (it.findtext("pubDate") or "").strip()
+            ts = 0
+            try:
+                import email.utils as _eu
+                ts = int(_eu.parsedate_to_datetime(pub).timestamp()) if pub else 0
+            except Exception:
+                ts = 0
+            if title and link:
+                out.append({"title": title, "link": link, "desc": desc, "ts": ts,
+                            "kind": "job", "source": "cryptojobslist.com"})
+    except Exception as e:
+        logger.debug(f"opps jobs: {e}")
+    return out
+
+
+async def _opp_fetch_airdrops() -> List[dict]:
+    """News-sourced airdrop/giveaway announcements (real-time, whitelisted domains)."""
+    out: List[dict] = []
+    try:
+        for it in await fetch_news(40):
+            title = (it.get("title") or "").strip()
+            link = (it.get("link") or "").strip()
+            if not title or not link:
+                continue
+            blob = f"{title} {it.get('desc') or ''}".lower()
+            if not any(k in blob for k in _OPP_NEWS_KEYS):
+                continue
+            out.append({"title": title, "link": link, "desc": (it.get("desc") or "")[:160],
+                        "ts": 0, "kind": _opp_classify(title, it.get("desc") or ""),
+                        "source": (link.split("/")[2] if "//" in link else "")})
+    except Exception as e:
+        logger.debug(f"opps airdrops: {e}")
+    return out
+
+
+_OPP_ICON = {"job": "🧑‍💻", "airdrop": "🎁", "giveaway": "🎉", "quest": "🗺️", "opp": "✨"}
+_OPP_LABEL = {"job": "WEB3 JOB", "airdrop": "AIRDROP", "giveaway": "GIVEAWAY",
+              "quest": "QUEST / POINTS", "opp": "OPPORTUNITY"}
+
+
+def _opp_message(it: dict) -> str:
+    kind = it.get("kind", "opp")
+    return (
+        f"{_OPP_ICON.get(kind, '✨')} *{_OPP_LABEL.get(kind, 'OPPORTUNITY')}* — fresh drop\n"
+        f"━━━━━━━━━━━━━━━━━━━\n"
+        f"*{_md(it.get('title', '')[:200])}*\n"
+        f"🌐 {it.get('source', '?')}\n"
+        f"🔗 {it.get('link', '')}\n"
+        f"━━━━━━━━━━━━━━━━━━━\n"
+        f"_🔒 whitelisted source · never enter a seed phrase or share keys_"
+    )
+
+
+async def bg_opportunity_radar(app):
+    """v96: jobs + airdrops + giveaways, posted immediately when new. Whitelist only."""
+    await asyncio.sleep(240)
+    primed = False
+    while True:
+        try:
+            if OPPS_ON:
+                found: List[dict] = []
+                for it in (await _opp_fetch_jobs()) + (await _opp_fetch_airdrops()):
+                    link = it.get("link", "")
+                    if not link or link in seen_opps:
+                        continue
+                    seen_opps.add(link)
+                    if not primed:
+                        continue
+                    if not _opp_safe(link):
+                        logger.debug(f"opps skip (unlisted domain): {link[:80]}")
+                        continue
+                    if it.get("ts") and time.time() - it["ts"] > 36 * 3600:
+                        continue
+                    found.append(it)
+                if len(seen_opps) > 4000:
+                    seen_opps.clear()
+                primed = True
+                if found:
+                    found.sort(key=lambda x: (x.get("kind") == "job", -(x.get("ts") or 0)))
+                    for it in found[:3]:
+                        try:
+                            await app.bot.send_message(chat_id=GROUP_CHAT_ID,
+                                                       text=_opp_message(it),
+                                                       parse_mode="Markdown",
+                                                       disable_web_page_preview=False)
+                        except Exception as e:
+                            logger.warning(f"opps send: {e}")
+                        _opps_cache.insert(0, it)
+                        del _opps_cache[12:]
+                        await asyncio.sleep(2)
+        except Exception as e:
+            logger.error(f"[OPPS] {e}")
+        await asyncio.sleep(360)
+
+
+async def opps_cmd(u: Update, c: ContextTypes.DEFAULT_TYPE):
+    """/opps — latest Web3 jobs/airdrops/giveaways, or /opps on|off."""
+    global OPPS_ON
+    arg = (c.args[0].lower() if c.args else "")
+    if arg in ("on", "off"):
+        OPPS_ON = arg == "on"
+        await _save()
+        await u.effective_message.reply_text(
+            f"{'✅' if OPPS_ON else '⏸️'} *Opportunity radar {'ON' if OPPS_ON else 'OFF'}*\n"
+            f"{'She posts new jobs, airdrops and giveaways as they drop.' if OPPS_ON else 'Radar paused — /opps on to resume.'}",
+            parse_mode="Markdown")
+        return
+    if not _opps_cache:
+        await u.effective_message.reply_text(
+            "🎯 *Opportunity radar is live* — nothing posted yet this session.\n"
+            "She checks Web3 job boards + crypto news every 6 minutes and posts new "
+            "jobs, airdrops, quests and giveaways the moment they appear.\n\n"
+            "_Toggle: `/opps off` · `/opps on`_", parse_mode="Markdown")
+        return
+    txt = "🎯 *LATEST OPPORTUNITIES*\n━━━━━━━━━━━━━━━━━━━\n"
+    for i, it in enumerate(_opps_cache[:8], 1):
+        txt += f"{_OPP_ICON.get(it.get('kind'), '✨')} [{_md(it.get('title', '')[:70])}]({it.get('link')})\n"
+    txt += f"━━━━━━━━━━━━━━━━━━━\n_/opps off to pause · sources: job boards + crypto news_"
+    await u.effective_message.reply_text(txt, parse_mode="Markdown", disable_web_page_preview=True)
 
 
 async def bg_wallet_tracker(app):
@@ -11042,6 +11224,7 @@ async def post_init(app: Application):
         BotCommand("ask",           "🤖 Ask Ciel AI anything"),
     BotCommand("dash",          "📊 Dashboard (Mini App)"),
     BotCommand("copytrade",     "⚡ Copy-trade proven wallets"),
+    BotCommand("opps",          "🎁 Airdrops · jobs · giveaways"),
         BotCommand("voice",         "🎤 Toggle Ciel voice notes"),
         BotCommand("commentary",    "📡 Toggle macro commentary"),
         BotCommand("backtest",      "📊 Simulate aping every call"),
@@ -11140,6 +11323,7 @@ async def post_init(app: Application):
         BotCommand("ask",       "🤖 Ask Ciel AI anything"),
     BotCommand("dash",      "📊 Dashboard (Mini App)"),
     BotCommand("copytrade", "⚡ Copy-trade proven wallets"),
+    BotCommand("opps",      "🎁 Airdrops · jobs · giveaways"),
         BotCommand("voice",     "🎤 Toggle Ciel voice notes"),
         BotCommand("commentary", "📡 Toggle macro commentary"),
         BotCommand("sentiment", "😤 Market mood"),
@@ -11182,7 +11366,7 @@ async def post_init(app: Application):
     except Exception as e:
         logger.warning(f"set_chat_menu_button: {e}")
     logger.info(
-        f"💠 Ciel Brain v95 ready — "
+        f"💠 Ciel Brain v96 ready — "
         f"Groq: {'✅' if GROQ_API_KEY else '❌'} | "
         f"Gemini: {'✅' if GEMINI_API_KEY else '❌'} | "
         f"Group alerts: {'✅ '+str(GROUP_CHAT_ID) if GROUP_CHAT_ID != 0 else '❌ set GROUP_CHAT_ID'}"
@@ -11759,6 +11943,7 @@ def main():
         ("backtest", backtest_cmd),
         ("dash", dash_cmd),
         ("copytrade", copytrade_cmd),
+        ("opps", opps_cmd),
         ("callers", callers_cmd), ("crowd", crowd_cmd),
         ("setfilters", setfilters_cmd), ("mirror", mirror_cmd),
     ]
@@ -11779,6 +11964,7 @@ def main():
             await app.updater.start_polling(drop_pending_updates=True, allowed_updates=Update.ALL_TYPES)
             asyncio.create_task(bg_state_saver(app))
             asyncio.create_task(bg_state_backup(app))
+            asyncio.create_task(bg_opportunity_radar(app))
             asyncio.create_task(bg_main_scanner(app))
             asyncio.create_task(bg_followup_tracker(app))
             asyncio.create_task(bg_established_scanner(app))
