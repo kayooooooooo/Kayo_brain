@@ -1,6 +1,6 @@
 """
 ╔══════════════════════════════════════════════════════════════════════╗
-║                    CIEL BRAIN v96 — PRO REBUILD                     ║
+║                    CIEL BRAIN v97 — PRO REBUILD                     ║
 ║  AI:      Groq REST (primary) → Gemini REST (fallback) — NO SDK     ║
 ║           AI always injected with LIVE price data before answering  ║
 ║  Data:    DexScreener ALL endpoints + CoinGecko + GoPlus            ║
@@ -62,7 +62,7 @@ logger = logging.getLogger(__name__)
 flask_app = Flask(__name__)
 
 @flask_app.route("/")
-def _root(): return "💠 Ciel Brain v96", 200
+def _root(): return "💠 Ciel Brain v97", 200
 
 @flask_app.route("/health")
 def _health(): return "OK", 200
@@ -5221,7 +5221,7 @@ async def start(u: Update, c: ContextTypes.DEFAULT_TYPE):
             + [list(r) for r in markup.inline_keyboard]
         )
     await (u.message or u.effective_message).reply_text(
-        f"\U0001f4a0 *CIEL BRAIN v96*\n"
+        f"\U0001f4a0 *CIEL BRAIN v97*\n"
         f"\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\n"
         f"_Yo {name}! Your Solana alpha intelligence bot is live._\n\n"
         f"Tap any button below or type `/` to browse all commands in the menu bar."
@@ -5261,7 +5261,7 @@ async def help_cmd(u: Update, c: ContextTypes.DEFAULT_TYPE):
         ],
     ])
     await u.effective_message.reply_text(
-        "\U0001f4a0 *CIEL BRAIN v96 — COMMANDS*\n"
+        "\U0001f4a0 *CIEL BRAIN v97 — COMMANDS*\n"
         "\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\n"
         "Tap a category \U0001f447 to see its commands.\n"
         "Or type `/` in the chat bar to tap any command directly.",
@@ -6290,7 +6290,7 @@ async def ping_cmd(u: Update, c: ContextTypes.DEFAULT_TYPE):
     t   = time.time()
     msg = await u.effective_message.reply_text("🏓")
     ms  = int((time.time() - t) * 1000)
-    await msg.edit_text(f"🏓 *Pong!* {ms}ms — Ciel Brain v96 alive.", parse_mode="Markdown")
+    await msg.edit_text(f"🏓 *Pong!* {ms}ms — Ciel Brain v97 alive.", parse_mode="Markdown")
 
 async def price_cmd(u: Update, c: ContextTypes.DEFAULT_TYPE):
     """
@@ -6686,7 +6686,7 @@ async def status_cmd(u: Update, c: ContextTypes.DEFAULT_TYPE):
     def _esc(s): return _re_st.sub(r'([*_`\[\]\]()~>#+=|{}.-])', r'\\\1', str(s))
 
     status_text = (
-        f"\u2699\ufe0f *CIEL BRAIN v96 STATUS*\n"
+        f"\u2699\ufe0f *CIEL BRAIN v97 STATUS*\n"
         f"\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\n"
         f"{_esc(ai_live)}\n"
         f"  Groq key: {_esc(groq_key)}\n"
@@ -8525,7 +8525,8 @@ _OPP_NEWS_KEYS = ("airdrop", "giveaway", "give away", "free mint",
 _OPP_SHORTENERS = ("bit.ly", "t.co", "tinyurl.com", "goo.gl", "cutt.ly", "shorturl.at",
                    "rebrand.ly", "is.gd", "buff.ly", "ow.ly", "rb.gy")
 _OPP_SAFE = ("cryptojobslist.com", "coindesk.com", "cointelegraph.com", "decrypt.co",
-             "theblock.co", "dlnews.com", "airdrops.io", "airdropalert.com")
+             "theblock.co", "dlnews.com", "airdrops.io", "airdropalert.com",
+             "earn.superteam.fun", "superteam.fun")
 
 
 def _opp_safe(url: str) -> bool:
@@ -8556,6 +8557,62 @@ def _opp_classify(title: str, desc: str = "", default: str = "opp") -> str:
     return default
 
 
+def _job_kind(title: str, desc: str = "") -> str:
+    """v97: separate small gigs (bounties/freelance/part-time/intern) from full-time roles."""
+    b = f"{title} {desc}".lower()
+    if any(k in b for k in ("freelance", "part-time", "part time", "bounty", "gig",
+                            "contract", "intern", "junior", "entry level", "volunteer",
+                            "ambassador", "moderator", "community manager")):
+        return "gig"
+    return "job"
+
+
+async def _opp_fetch_superteam() -> List[dict]:
+    """v97: Superteam Earn — Solana bounties, freelance projects and grants (small gigs)."""
+    out: List[dict] = []
+    try:
+        async with aiohttp.ClientSession() as s:
+            async with s.get("https://earn.superteam.fun/api/listings?limit=25",
+                             headers={"User-Agent": "Mozilla/5.0 (CielBot/1.0)",
+                                      "Accept": "application/json"},
+                             timeout=aiohttp.ClientTimeout(total=15)) as r:
+                if r.status != 200:
+                    return out
+                data = await r.json()
+        for x in (data or []):
+            slug = (x.get("slug") or "").strip()
+            title = (x.get("title") or "").strip()
+            if not slug or not title:
+                continue
+            sp = x.get("sponsor") or {}
+            sponsor = (sp.get("name") or "") if isinstance(sp, dict) else str(sp)
+            reward = ""
+            try:
+                if x.get("rewardAmount"):
+                    reward = f"{int(x['rewardAmount']):,} {x.get('token') or 'USDC'}"
+            except Exception:
+                reward = ""
+            dl_txt = ""
+            _dl = x.get("deadline") or ""
+            if _dl:
+                try:
+                    from datetime import datetime as _dt
+                    _d = _dt.fromisoformat(str(_dl).replace("Z", "+00:00"))
+                    if _d.timestamp() < time.time():
+                        continue          # expired listing
+                    dl_txt = _d.strftime("%d %b")
+                except Exception:
+                    dl_txt = str(_dl)[:10]
+            out.append({"title": title,
+                        "link": f"https://earn.superteam.fun/listing/{slug}",
+                        "desc": sponsor, "ts": 0, "kind": "gig",
+                        "source": "earn.superteam.fun", "reward": reward,
+                        "deadline": dl_txt, "ltype": (x.get("type") or "bounty")})
+    except Exception as e:
+        logger.debug(f"opps superteam: {e}")
+    return out
+
+
 async def _opp_fetch_jobs() -> List[dict]:
     out: List[dict] = []
     try:
@@ -8579,7 +8636,7 @@ async def _opp_fetch_jobs() -> List[dict]:
                 ts = 0
             if title and link:
                 out.append({"title": title, "link": link, "desc": desc, "ts": ts,
-                            "kind": "job", "source": "cryptojobslist.com"})
+                            "kind": _job_kind(title, desc), "source": "cryptojobslist.com"})
     except Exception as e:
         logger.debug(f"opps jobs: {e}")
     return out
@@ -8605,17 +8662,31 @@ async def _opp_fetch_airdrops() -> List[dict]:
     return out
 
 
-_OPP_ICON = {"job": "🧑‍💻", "airdrop": "🎁", "giveaway": "🎉", "quest": "🗺️", "opp": "✨"}
-_OPP_LABEL = {"job": "WEB3 JOB", "airdrop": "AIRDROP", "giveaway": "GIVEAWAY",
-              "quest": "QUEST / POINTS", "opp": "OPPORTUNITY"}
+_OPP_ICON = {"job": "🧑‍💻", "gig": "💼", "airdrop": "🎁", "giveaway": "🎉",
+             "quest": "🗺️", "opp": "✨"}
+_OPP_LABEL = {"job": "WEB3 JOB", "gig": "WEB3 GIG", "airdrop": "AIRDROP",
+              "giveaway": "GIVEAWAY", "quest": "QUEST / POINTS", "opp": "OPPORTUNITY"}
 
 
 def _opp_message(it: dict) -> str:
     kind = it.get("kind", "opp")
+    label = _OPP_LABEL.get(kind, "OPPORTUNITY")
+    if it.get("ltype"):
+        label = f"{label} · {str(it['ltype']).upper()}"
+    extra = ""
+    if it.get("reward"):
+        extra += f"💰 *{it['reward']}*"
+    if it.get("deadline"):
+        extra += f"{'   ' if extra else ''}⏳ ends {it['deadline']}"
+    if extra:
+        extra += "\n"
+    if it.get("desc") and kind == "gig":
+        extra += f"🏢 {it['desc']}\n"
     return (
-        f"{_OPP_ICON.get(kind, '✨')} *{_OPP_LABEL.get(kind, 'OPPORTUNITY')}* — fresh drop\n"
+        f"{_OPP_ICON.get(kind, '✨')} *{label}* — fresh drop\n"
         f"━━━━━━━━━━━━━━━━━━━\n"
         f"*{_md(it.get('title', '')[:200])}*\n"
+        f"{extra}"
         f"🌐 {it.get('source', '?')}\n"
         f"🔗 {it.get('link', '')}\n"
         f"━━━━━━━━━━━━━━━━━━━\n"
@@ -8631,7 +8702,8 @@ async def bg_opportunity_radar(app):
         try:
             if OPPS_ON:
                 found: List[dict] = []
-                for it in (await _opp_fetch_jobs()) + (await _opp_fetch_airdrops()):
+                for it in ((await _opp_fetch_superteam()) + (await _opp_fetch_jobs())
+                           + (await _opp_fetch_airdrops())):
                     link = it.get("link", "")
                     if not link or link in seen_opps:
                         continue
@@ -8648,7 +8720,8 @@ async def bg_opportunity_radar(app):
                     seen_opps.clear()
                 primed = True
                 if found:
-                    found.sort(key=lambda x: (x.get("kind") == "job", -(x.get("ts") or 0)))
+                    # v97: gigs first (small bounties are the fastest money), then jobs
+                    found.sort(key=lambda x: (x.get("kind") not in ("gig", "giveaway"), -(x.get("ts") or 0)))
                     for it in found[:3]:
                         try:
                             await app.bot.send_message(chat_id=GROUP_CHAT_ID,
@@ -8686,7 +8759,9 @@ async def opps_cmd(u: Update, c: ContextTypes.DEFAULT_TYPE):
         return
     txt = "🎯 *LATEST OPPORTUNITIES*\n━━━━━━━━━━━━━━━━━━━\n"
     for i, it in enumerate(_opps_cache[:8], 1):
-        txt += f"{_OPP_ICON.get(it.get('kind'), '✨')} [{_md(it.get('title', '')[:70])}]({it.get('link')})\n"
+        _rw = f" · {it['reward']}" if it.get("reward") else ""
+        txt += (f"{_OPP_ICON.get(it.get('kind'), '✨')} [{_md(it.get('title', '')[:70])}]({it.get('link')})"
+                f"{_rw}\n")
     txt += f"━━━━━━━━━━━━━━━━━━━\n_/opps off to pause · sources: job boards + crypto news_"
     await u.effective_message.reply_text(txt, parse_mode="Markdown", disable_web_page_preview=True)
 
@@ -11366,7 +11441,7 @@ async def post_init(app: Application):
     except Exception as e:
         logger.warning(f"set_chat_menu_button: {e}")
     logger.info(
-        f"💠 Ciel Brain v96 ready — "
+        f"💠 Ciel Brain v97 ready — "
         f"Groq: {'✅' if GROQ_API_KEY else '❌'} | "
         f"Gemini: {'✅' if GEMINI_API_KEY else '❌'} | "
         f"Group alerts: {'✅ '+str(GROUP_CHAT_ID) if GROUP_CHAT_ID != 0 else '❌ set GROUP_CHAT_ID'}"
