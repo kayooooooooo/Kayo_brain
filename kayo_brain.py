@@ -1,6 +1,6 @@
 """
 ╔══════════════════════════════════════════════════════════════════════╗
-║                    CIEL BRAIN v98 — PRO REBUILD                     ║
+║                    CIEL BRAIN v99 — PRO REBUILD                     ║
 ║  AI:      Groq REST (primary) → Gemini REST (fallback) — NO SDK     ║
 ║           AI always injected with LIVE price data before answering  ║
 ║  Data:    DexScreener ALL endpoints + CoinGecko + GoPlus            ║
@@ -62,7 +62,7 @@ logger = logging.getLogger(__name__)
 flask_app = Flask(__name__)
 
 @flask_app.route("/")
-def _root(): return "💠 Ciel Brain v98", 200
+def _root(): return "💠 Ciel Brain v99", 200
 
 @flask_app.route("/health")
 def _health(): return "OK", 200
@@ -4704,6 +4704,16 @@ async def send_scan_card_with_image(bot, chat_id: int, t: Dict, ai: str = "", re
     except Exception as e:
         logger.error(f"Card text build failed: {e}", exc_info=True)
         text_card = f"\u26a0\ufe0f Card error for `{t.get('address', '?')}` — raw scan data available via /diag"
+    # v99: CA scans get a holder x-ray line (are the top holders winning?)
+    if pro:
+        if not t.get("holder_xray"):
+            try:
+                t["holder_xray"] = await asyncio.wait_for(
+                    _holder_xray(t.get("address") or t.get("addr") or ""), timeout=9)
+            except Exception:
+                t["holder_xray"] = ""
+        if t.get("holder_xray"):
+            text_card = text_card + "\n" + t["holder_xray"]
     # v91: SCANS (pro) = just the pfp; ALERTS = PIRB-style chart card
     img_buf = None
     try:
@@ -5226,7 +5236,7 @@ async def start(u: Update, c: ContextTypes.DEFAULT_TYPE):
             + [list(r) for r in markup.inline_keyboard]
         )
     await (u.message or u.effective_message).reply_text(
-        f"\U0001f4a0 *CIEL BRAIN v98*\n"
+        f"\U0001f4a0 *CIEL BRAIN v99*\n"
         f"\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\n"
         f"_Yo {name}! Your Solana alpha intelligence bot is live._\n\n"
         f"Tap any button below or type `/` to browse all commands in the menu bar."
@@ -5266,7 +5276,7 @@ async def help_cmd(u: Update, c: ContextTypes.DEFAULT_TYPE):
         ],
     ])
     await u.effective_message.reply_text(
-        "\U0001f4a0 *CIEL BRAIN v98 — COMMANDS*\n"
+        "\U0001f4a0 *CIEL BRAIN v99 — COMMANDS*\n"
         "\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\n"
         "Tap a category \U0001f447 to see its commands.\n"
         "Or type `/` in the chat bar to tap any command directly.",
@@ -6295,7 +6305,7 @@ async def ping_cmd(u: Update, c: ContextTypes.DEFAULT_TYPE):
     t   = time.time()
     msg = await u.effective_message.reply_text("🏓")
     ms  = int((time.time() - t) * 1000)
-    await msg.edit_text(f"🏓 *Pong!* {ms}ms — Ciel Brain v98 alive.", parse_mode="Markdown")
+    await msg.edit_text(f"🏓 *Pong!* {ms}ms — Ciel Brain v99 alive.", parse_mode="Markdown")
 
 async def price_cmd(u: Update, c: ContextTypes.DEFAULT_TYPE):
     """
@@ -6691,7 +6701,7 @@ async def status_cmd(u: Update, c: ContextTypes.DEFAULT_TYPE):
     def _esc(s): return _re_st.sub(r'([*_`\[\]\]()~>#+=|{}.-])', r'\\\1', str(s))
 
     status_text = (
-        f"\u2699\ufe0f *CIEL BRAIN v98 STATUS*\n"
+        f"\u2699\ufe0f *CIEL BRAIN v99 STATUS*\n"
         f"\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\n"
         f"{_esc(ai_live)}\n"
         f"  Groq key: {_esc(groq_key)}\n"
@@ -8113,6 +8123,283 @@ def build_elite_scan_card(t: Dict, ai: str = "") -> str:
 
 # ── WALLET INTELLIGENCE COMMANDS ─────────────────────────────────────
 
+# ═══ v99: WALLET X-RAY (free public Solana RPC — DexScreener portfolio died) ═══
+_HELIUS_KEY = os.environ.get("HELIUS_API_KEY", "")
+_RPC_URL = (f"https://mainnet.helius-rpc.com/?api-key={_HELIUS_KEY}" if _HELIUS_KEY
+            else os.environ.get("SOLANA_RPC_URL", "https://api.mainnet-beta.solana.com"))
+_rpc_budget = {"n": 0, "ts": 0.0}
+_rpc_gap = {"ts": 0.0}
+_wallet_xray_cache: Dict[str, tuple] = {}
+
+
+async def solana_rpc(method: str, params: list, timeout: int = 12):
+    """v99: budgeted Solana RPC call. Public endpoint gets paced; Helius is fast."""
+    now = time.time()
+    _gap = 0.15 if _HELIUS_KEY else 1.0
+    _wait = _gap - (now - _rpc_gap["ts"])
+    if _wait > 0:
+        await asyncio.sleep(_wait)
+    _rpc_gap["ts"] = time.time()
+    if now - _rpc_budget["ts"] > 60:
+        _rpc_budget["ts"], _rpc_budget["n"] = now, 0
+    if _rpc_budget["n"] >= 24:
+        await asyncio.sleep(max(0.0, 60 - (time.time() - _rpc_budget["ts"])))
+        _rpc_budget["ts"], _rpc_budget["n"] = time.time(), 0
+    _rpc_budget["n"] += 1
+    try:
+        async with aiohttp.ClientSession() as s:
+            async with s.post(_RPC_URL, json={"jsonrpc": "2.0", "id": 1,
+                                              "method": method, "params": params},
+                              timeout=aiohttp.ClientTimeout(total=timeout)) as r:
+                if r.status != 200:
+                    return None
+                d = await r.json()
+                if d.get("error"):
+                    logger.debug(f"rpc {method}: {str(d.get('error'))[:110]}")
+                    return None
+                return d.get("result")
+    except Exception as e:
+        logger.debug(f"rpc {method}: {e}")
+        return None
+
+
+async def _rpc_holdings(addr: str) -> List[Dict]:
+    res = await solana_rpc("getTokenAccountsByOwner",
+                           [addr, {"programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"},
+                            {"encoding": "jsonParsed"}])
+    out = []
+    for it in ((res or {}).get("value") or []):
+        try:
+            info = it["account"]["data"]["parsed"]["info"]
+            amt = float((info.get("tokenAmount") or {}).get("uiAmount") or 0)
+            if amt > 0:
+                out.append({"mint": info["mint"], "amount": amt})
+        except Exception:
+            continue
+    return out
+
+
+async def _rpc_swaps(addr: str, limit: int = 6) -> List[Dict]:
+    """Recent SPL swaps for a wallet: token deltas + SOL delta per signature."""
+    sigs = await solana_rpc("getSignaturesForAddress", [addr, {"limit": limit}])
+    sigs = [s for s in (sigs or []) if s.get("signature")][:limit]
+    if not sigs:
+        return []
+    txs = await asyncio.gather(*[
+        solana_rpc("getTransaction", [s["signature"],
+                                     {"encoding": "jsonParsed",
+                                      "maxSupportedTransactionVersion": 1}])
+        for s in sigs])
+    swaps = []
+    for tx in txs:
+        if not tx:
+            continue
+        try:
+            meta = tx.get("meta") or {}
+            msg = (tx.get("transaction") or {}).get("message") or {}
+            keys = msg.get("accountKeys") or []
+            idx = None
+            for i, k in enumerate(keys):
+                pk = k.get("pubkey") if isinstance(k, dict) else k
+                if pk == addr:
+                    idx = i
+                    break
+            if idx is None:
+                continue
+            pre_b, post_b = meta.get("preBalances") or [], meta.get("postBalances") or []
+            if idx >= len(pre_b) or idx >= len(post_b):
+                continue
+            sol_delta = (post_b[idx] - pre_b[idx]) / 1e9
+            pre_t, post_t = {}, {}
+            for b in (meta.get("preTokenBalances") or []):
+                if b.get("owner") == addr:
+                    pre_t[b.get("mint")] = float((b.get("uiTokenAmount") or {}).get("uiAmount") or 0)
+            for b in (meta.get("postTokenBalances") or []):
+                if b.get("owner") == addr:
+                    post_t[b.get("mint")] = float((b.get("uiTokenAmount") or {}).get("uiAmount") or 0)
+            if abs(sol_delta) < 0.0003:
+                continue          # v99b: token movement with no SOL = transfer, not a trade
+            for mint in set(list(pre_t.keys()) + list(post_t.keys())):
+                delta = post_t.get(mint, 0.0) - pre_t.get(mint, 0.0)
+                if delta == 0:
+                    continue
+                swaps.append({"mint": mint, "side": "buy" if delta > 0 else "sell",
+                              "token": abs(delta), "sol": -sol_delta,
+                              "ts": tx.get("blockTime") or 0})
+        except Exception:
+            continue
+    return swaps
+
+
+async def _mint_quotes(mints: List[str]) -> Dict[str, Dict]:
+    """v99b: price in SOL + 24h change per mint via DexScreener (batched, free)."""
+    out: Dict[str, Dict] = {}
+    mints = [m for m in dict.fromkeys(mints) if m][:25]
+    if not mints:
+        return out
+    try:
+        async with aiohttp.ClientSession() as s:
+            async with s.get("https://api.dexscreener.com/tokens/v1/solana/" + ",".join(mints),
+                             headers={"User-Agent": "Mozilla/5.0"},
+                             timeout=aiohttp.ClientTimeout(total=12)) as r:
+                if r.status == 200:
+                    for p in (await r.json() or []):
+                        base = ((p.get("baseToken") or {}).get("address") or "")
+                        if not base or base in out:
+                            continue
+                        out[base] = {"sol": float(p.get("priceNative") or 0),
+                                     "h24": float((p.get("priceChange") or {}).get("h24") or 0)}
+    except Exception:
+        pass
+    return out
+
+
+async def _wallet_verdict(addr: str, with_trades: bool = True) -> Dict:
+    """v99c: is this wallet winning? Bag performance always; trade scoring when allowed."""
+    now = time.time()
+    _ck = (addr, bool(with_trades))
+    ent = _wallet_xray_cache.get(_ck)
+    if ent and now - ent[0] < 600:
+        return ent[1]
+    if with_trades:
+        swaps, holdings = await asyncio.gather(_rpc_swaps(addr, 5), _rpc_holdings(addr))
+    else:
+        swaps, holdings = [], await _rpc_holdings(addr)
+    buys: Dict[str, Dict] = {}
+    sells = 0
+    for sw in swaps:
+        if sw["side"] == "buy" and sw["token"] > 0 and sw["sol"] > 0:
+            b = buys.setdefault(sw["mint"], {"sol": 0.0, "tok": 0.0})
+            b["sol"] += sw["sol"]
+            b["tok"] += sw["token"]
+        elif sw["side"] == "sell":
+            sells += 1
+    quotes = await _mint_quotes(list(buys.keys()) + [h["mint"] for h in holdings])
+    prices = {k: v["sol"] for k, v in quotes.items() if v.get("sol")}
+    # v99c: bag performance, VALUE-WEIGHTED by each holding's size in SOL
+    _amt = {h["mint"]: h["amount"] for h in holdings}
+    _num = _den = 0.0
+    _bag = []
+    for k, v in quotes.items():
+        if v.get("h24") is None:
+            continue
+        _val = (_amt.get(k) or 0.0) * (v.get("sol") or 0.0)
+        if _val <= 0:
+            continue
+        _num += v["h24"] * _val
+        _den += _val
+        _bag.append(v["h24"])
+    bag_chg = (_num / _den) if _den > 0 else 0.0
+    wins = losses = flat = 0
+    mults: List[float] = []
+    for mint, b in buys.items():
+        if b["tok"] <= 0 or b["sol"] <= 0:
+            continue
+        cur = prices.get(mint)
+        if not cur:
+            continue
+        m = cur / (b["sol"] / b["tok"])
+        mults.append(m)
+        if m >= 1.3:
+            wins += 1
+        elif m <= 0.8:
+            losses += 1
+        else:
+            flat += 1
+    resolved = wins + losses
+    verdict = {"swaps": len(swaps), "sells": sells, "holdings": len(holdings),
+               "buys": len(buys), "wins": wins, "losses": losses, "flat": flat,
+               "scored": len(mults), "win_rate": (wins / resolved) if resolved else 0.0,
+               "best": max(mults) if mults else 0.0, "worst": min(mults) if mults else 0.0,
+               "bag_chg": bag_chg, "bag_n": len(_bag)}
+    _wallet_xray_cache[_ck] = (now, verdict)
+    if len(_wallet_xray_cache) > 500:
+        _wallet_xray_cache.clear()
+    return verdict
+
+
+async def _holder_xray(addr: str, limit: int = 3) -> str:
+    """v99: one-line verdict on whether a token's top holders are winning."""
+    try:
+        rc = await rugcheck_report(addr)
+    except Exception:
+        return ""
+    owners: List[str] = []
+    for h in ((rc or {}).get("topHolders") or []):
+        o = h.get("owner") or ""
+        if len(o) >= 32 and not h.get("insider") and o not in owners:
+            owners.append(o)
+    owners = owners[:limit]
+    if not owners:
+        return ""
+    res = await asyncio.gather(*[_wallet_verdict(o, with_trades=False) for o in owners],
+                               return_exceptions=True)
+    wins = losses = scored = 0
+    best = 0.0
+    bags: List[float] = []
+    for r in res:
+        if isinstance(r, Exception) or not isinstance(r, dict):
+            continue
+        wins += r.get("wins", 0)
+        losses += r.get("losses", 0)
+        best = max(best, r.get("best") or 0.0)
+        if r.get("scored"):
+            scored += 1
+        if r.get("bag_n"):
+            bags.append(r.get("bag_chg") or 0.0)
+    if not scored:
+        if not bags:
+            return ""
+        _avg = sum(bags) / len(bags)
+        _tag = "\U0001f7e2" if _avg >= 5 else ("\U0001f534" if _avg <= -5 else "\u26aa")
+        return (f"{_tag} *Holder x-ray*: {len(owners)} top holders \u2014 "
+                f"bags {_avg:+.0f}% on 24h")
+    tag = "\U0001f7e2" if wins > losses else ("\U0001f534" if losses > wins else "\u26aa")
+    line = f"{tag} *Holder x-ray*: {len(owners)} top holders \u2014 {wins} winning / {losses} losing trades"
+    if best >= 1.2:
+        line += f" \u00b7 best {best:.1f}x"
+    return line
+
+
+async def xray_cmd(u: Update, c: ContextTypes.DEFAULT_TYPE):
+    """/xray <wallet> \u2014 recent trades, holdings, and a winning/losing verdict."""
+    if not c.args or len(c.args[0].strip()) < 32:
+        await u.effective_message.reply_text(
+            "Usage: `/xray <wallet address>` \u2014 checks recent swaps and scores the wallet.",
+            parse_mode="Markdown")
+        return
+    addr = c.args[0].strip()
+    msg = await u.effective_message.reply_text("\U0001f52c *X-raying wallet...*", parse_mode="Markdown")
+    v = await _wallet_verdict(addr)
+    lab = ("\U0001f7e2 *WINNING*" if v["wins"] > v["losses"]
+           else "\U0001f534 *LOSING*" if v["losses"] > v["wins"] else "\u26aa *MIXED*")
+    txt = (
+        f"\U0001f52c *WALLET X-RAY*\n"
+        f"\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\n"
+        f"\U0001f4cb `{addr}`\n"
+        f"{lab} \u2014 {v['wins']}W / {v['losses']}L"
+        f" ({v['win_rate']*100:.0f}% on {v['scored']} scored buys)\n"
+        f"\U0001f4ca {v['swaps']} recent swaps ({v['sells']} sells) \u00b7 {v['holdings']} tokens held now\n"
+    )
+    if v["best"]:
+        txt += f"\U0001f3c6 best {v['best']:.1f}x \u00b7 \U0001f480 worst {v['worst']:.2f}x\n"
+    if v.get("bag_n"):
+        txt += f"\U0001f4b0 current bags {v['bag_chg']:+.0f}% on 24h ({v['bag_n']} priced)\n"
+    if not v["scored"]:
+        txt += "_No priced buys in the recent window \u2014 bag performance used instead._\n"
+    txt += "\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\n"
+    txt += "_Scored from on-chain buys vs current price \u00b7 free RPC, no keys_"
+    kb = InlineKeyboardMarkup([[
+        InlineKeyboardButton("\u26a1 Copy on GMGN", url=f"https://gmgn.ai/sol/address/{addr}"),
+        InlineKeyboardButton("\U0001f45b Solscan", url=f"https://solscan.io/account/{addr}"),
+    ]])
+    try:
+        await msg.edit_text(txt, parse_mode="Markdown", reply_markup=kb,
+                            disable_web_page_preview=True)
+    except Exception:
+        await u.effective_message.reply_text(txt, parse_mode="Markdown", reply_markup=kb)
+
+
 async def wallet_cmd(u: Update, c: ContextTypes.DEFAULT_TYPE):
     """
     /wallet <address> — full wallet intelligence:
@@ -8133,14 +8420,12 @@ async def wallet_cmd(u: Update, c: ContextTypes.DEFAULT_TYPE):
     msg = await u.effective_message.reply_text("👛 *Fetching wallet intelligence...*", parse_mode="Markdown")
     add_xp(u.effective_user.id, 3)
 
-    # Fetch in parallel
-    txns, pnl_data = await asyncio.gather(
-        solanafm_wallet_txns(addr, limit=10),
-        dex_wallet_pnl(addr),
-        return_exceptions=True
-    )
+    # v99: DexScreener portfolio endpoint is dead (404) and SolanaFM 502s —
+    # score the wallet from the free Solana RPC instead
+    verdict = await _wallet_verdict(addr, with_trades=True)
+    txns, pnl_data = [], {}
 
-    short = f"`{addr[:6]}...{addr[-4:]}`"
+    short = f"`{addr}`"
     card = (
         f"━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
         f"👛 *WALLET INTEL*\n"
@@ -8150,6 +8435,17 @@ async def wallet_cmd(u: Update, c: ContextTypes.DEFAULT_TYPE):
         f"[SolanaFM](https://solana.fm/address/{addr})\n"
         f"━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
     )
+    _vlab = ("\U0001f7e2 WINNING" if verdict["wins"] > verdict["losses"]
+             else "\U0001f534 LOSING" if verdict["losses"] > verdict["wins"] else "\u26aa MIXED")
+    card += (
+        f"{_vlab} — {verdict['wins']}W / {verdict['losses']}L"
+        f" ({verdict['win_rate']*100:.0f}% on {verdict['scored']} scored buys)\n"
+        f"\U0001f4ca {verdict['swaps']} recent swaps ({verdict['sells']} sells)"
+        f" \u00b7 {verdict['holdings']} tokens held now\n"
+    )
+    if verdict["best"]:
+        card += f"\U0001f3c6 best {verdict['best']:.1f}x \u00b7 \U0001f480 worst {verdict['worst']:.2f}x\n"
+    card += f"━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
 
     # PnL section
     if not isinstance(pnl_data, Exception) and pnl_data:
@@ -11391,6 +11687,7 @@ async def post_init(app: Application):
     BotCommand("copytrade",     "⚡ Copy-trade proven wallets"),
     BotCommand("opps",          "🎁 Airdrops · jobs · giveaways"),
     BotCommand("hotwallets",    "🔥 Wallets on a win streak"),
+    BotCommand("xray",          "🔬 X-ray any wallet's trades"),
         BotCommand("voice",         "🎤 Toggle Ciel voice notes"),
         BotCommand("commentary",    "📡 Toggle macro commentary"),
         BotCommand("backtest",      "📊 Simulate aping every call"),
@@ -11491,6 +11788,7 @@ async def post_init(app: Application):
     BotCommand("copytrade", "⚡ Copy-trade proven wallets"),
     BotCommand("opps",      "🎁 Airdrops · jobs · giveaways"),
     BotCommand("hotwallets","🔥 Wallets on a win streak"),
+    BotCommand("xray",      "🔬 X-ray any wallet's trades"),
         BotCommand("voice",     "🎤 Toggle Ciel voice notes"),
         BotCommand("commentary", "📡 Toggle macro commentary"),
         BotCommand("sentiment", "😤 Market mood"),
@@ -11533,7 +11831,7 @@ async def post_init(app: Application):
     except Exception as e:
         logger.warning(f"set_chat_menu_button: {e}")
     logger.info(
-        f"💠 Ciel Brain v98 ready — "
+        f"💠 Ciel Brain v99 ready — "
         f"Groq: {'✅' if GROQ_API_KEY else '❌'} | "
         f"Gemini: {'✅' if GEMINI_API_KEY else '❌'} | "
         f"Group alerts: {'✅ '+str(GROUP_CHAT_ID) if GROUP_CHAT_ID != 0 else '❌ set GROUP_CHAT_ID'}"
@@ -12112,6 +12410,7 @@ def main():
         ("copytrade", copytrade_cmd),
         ("opps", opps_cmd),
         ("hotwallets", hotwallets_cmd),
+        ("xray", xray_cmd),
         ("callers", callers_cmd), ("crowd", crowd_cmd),
         ("setfilters", setfilters_cmd), ("mirror", mirror_cmd),
     ]
