@@ -1,6 +1,6 @@
 """
 ╔══════════════════════════════════════════════════════════════════════╗
-║                    CIEL BRAIN v97 — PRO REBUILD                     ║
+║                    CIEL BRAIN v98 — PRO REBUILD                     ║
 ║  AI:      Groq REST (primary) → Gemini REST (fallback) — NO SDK     ║
 ║           AI always injected with LIVE price data before answering  ║
 ║  Data:    DexScreener ALL endpoints + CoinGecko + GoPlus            ║
@@ -62,7 +62,7 @@ logger = logging.getLogger(__name__)
 flask_app = Flask(__name__)
 
 @flask_app.route("/")
-def _root(): return "💠 Ciel Brain v97", 200
+def _root(): return "💠 Ciel Brain v98", 200
 
 @flask_app.route("/health")
 def _health(): return "OK", 200
@@ -171,7 +171,7 @@ const pct=n=>{n=+n||0;return(n>=0?'+':'')+n.toFixed(1)+'%'};
 const cls=n=>(+n||0)>=0?'up':'dn';
 const age=h=>{h=+h||0;if(h<1)return Math.max(1,(h*60).toFixed(0))+'m';if(h<48)return h.toFixed(0)+'h';return(h/24).toFixed(0)+'d'};
 function toast(m){const t=$('toast');t.textContent=m;t.classList.add('on');setTimeout(()=>t.classList.remove('on'),1600)}
-let D={feed:[],calls:[],leaders:{best:[],worst:[],callers:[]},smart:[],crowd:[],meta:{narratives:[],news:[]},macro:{}};
+let D={feed:[],calls:[],leaders:{best:[],worst:[],callers:[]},smart:[],hot:[],crowd:[],meta:{narratives:[],news:[]},macro:{}};
 function feedRow(t){
   return `<div class="row" onclick="copy('${esc(t.address)}')">
     <div class="grow"><div class="sym">${esc(t.sym)}${t.narrative?`<span class="pill">${esc(t.narrative)}</span>`:''}</div>
@@ -199,6 +199,10 @@ function moneyRow(w){
     <div class="sym mono" style="font-size:11.5px;word-break:break-all" onclick="copy('${esc(w.wallet)}')" title="tap to copy wallet">${esc(w.wallet)} <span style="opacity:.45">⧉</span></div>
     <div class="sub2">${w.tokens} tokens · tap wallet to copy</div>${tr}</div>
     <div class="num"><span class="badge b-win">${w.wins}W</span> <span class="badge b-loss">${w.losses}L</span></div></div>`}
+function hotRow(h){return `<div class="row"><div class="grow">
+  <div class="sym mono" style="font-size:11.5px;word-break:break-all" onclick="copy('${esc(h.wallet)}')" title="tap to copy wallet">${esc(h.wallet)} <span style="opacity:.45">\u29c9</span></div>
+  <div class="sub2">${h.wins}W/${h.losses}L \u00b7 ${(h.rate*100).toFixed(0)}% win rate \u00b7 ${h.tokens} tokens${h.insider?' \u00b7 \U0001f9e0 insider-like':''}</div></div>
+  <div class="num"><span class="badge b-win">\U0001f525 ${(h.rate*100).toFixed(0)}%</span></div></div>`}
 function crowdRow(c){return `<div class="row"><div class="grow"><div class="sym">${esc(c.sym)}</div></div>
   <div class="num"><span class="up">🦍 ${c.up}</span> <span class="dn">🗑️ ${c.down}</span></div></div>`}
 function metaRow(m){return `<div class="row"><div class="grow"><div class="sym">#${esc(m.name)}</div>
@@ -216,7 +220,8 @@ function render(){
     '<h2 class="sect" style="margin-top:16px">Worst calls</h2>'+(D.leaders.worst||[]).map(boardRow).join('')+
     ((D.leaders.callers||[]).length?'<h2 class="sect" style="margin-top:16px">Top callers</h2>'+
     D.leaders.callers.map((c,i)=>`<div class="row"><div class="rank">${i+1}</div><div class="grow"><div class="sym">${esc(c.name)}</div><div class="sub2">${c.n} measured calls · ${c.rug} rugged</div></div><div class="num mono ${cls(c.avg-1)}">${c.avg.toFixed(2)}x</div></div>`).join(''):'');
-  $('t-money').innerHTML=(D.smart.length?D.smart.map(moneyRow).join(''):'<div class="empty">No proven winners yet.<br>The registry learns from milestones & rugs.</div>')+
+  $('t-money').innerHTML=((D.hot&&D.hot.length)?'<h2 class="sect">\U0001f525 Hot streaks</h2>'+D.hot.map(hotRow).join(''):'')+
+    (D.smart.length?D.smart.map(moneyRow).join(''):'<div class="empty">No proven winners yet.<br>The registry learns from milestones & rugs.</div>')+
     (D.crowd.length?'<h2 class="sect" style="margin-top:16px">Crowd sentiment</h2>'+D.crowd.map(crowdRow).join(''):'');
   $('t-meta').innerHTML=(D.meta.narratives.length?'<h2 class="sect">Narrative performance</h2>'+D.meta.narratives.map(metaRow).join(''):'')+
     (D.meta.news.length?'<h2 class="sect" style="margin-top:16px">Live news</h2>'+D.meta.news.map(newsRow).join(''):'<div class="empty">Awaiting news cycle.</div>');
@@ -336,7 +341,7 @@ def _dash_payload() -> Dict:
             "macro": {"btc": _dash_macro.get("btc", 0), "sol": _dash_macro.get("sol", 0)},
             "feed": feed, "calls": calls[:24],
             "leaders": {"best": best, "worst": worst, "callers": callers[:6]},
-            "smart": smart[:12], "crowd": crowd[:8],
+            "smart": smart[:12], "hot": _hot_wallets(8), "crowd": crowd[:8],
             "meta": {"narratives": narratives[:12], "news": news}}
 
 def get_recent_news_context_cache() -> str:
@@ -5221,7 +5226,7 @@ async def start(u: Update, c: ContextTypes.DEFAULT_TYPE):
             + [list(r) for r in markup.inline_keyboard]
         )
     await (u.message or u.effective_message).reply_text(
-        f"\U0001f4a0 *CIEL BRAIN v97*\n"
+        f"\U0001f4a0 *CIEL BRAIN v98*\n"
         f"\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\n"
         f"_Yo {name}! Your Solana alpha intelligence bot is live._\n\n"
         f"Tap any button below or type `/` to browse all commands in the menu bar."
@@ -5261,7 +5266,7 @@ async def help_cmd(u: Update, c: ContextTypes.DEFAULT_TYPE):
         ],
     ])
     await u.effective_message.reply_text(
-        "\U0001f4a0 *CIEL BRAIN v97 — COMMANDS*\n"
+        "\U0001f4a0 *CIEL BRAIN v98 — COMMANDS*\n"
         "\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\n"
         "Tap a category \U0001f447 to see its commands.\n"
         "Or type `/` in the chat bar to tap any command directly.",
@@ -6290,7 +6295,7 @@ async def ping_cmd(u: Update, c: ContextTypes.DEFAULT_TYPE):
     t   = time.time()
     msg = await u.effective_message.reply_text("🏓")
     ms  = int((time.time() - t) * 1000)
-    await msg.edit_text(f"🏓 *Pong!* {ms}ms — Ciel Brain v97 alive.", parse_mode="Markdown")
+    await msg.edit_text(f"🏓 *Pong!* {ms}ms — Ciel Brain v98 alive.", parse_mode="Markdown")
 
 async def price_cmd(u: Update, c: ContextTypes.DEFAULT_TYPE):
     """
@@ -6686,7 +6691,7 @@ async def status_cmd(u: Update, c: ContextTypes.DEFAULT_TYPE):
     def _esc(s): return _re_st.sub(r'([*_`\[\]\]()~>#+=|{}.-])', r'\\\1', str(s))
 
     status_text = (
-        f"\u2699\ufe0f *CIEL BRAIN v97 STATUS*\n"
+        f"\u2699\ufe0f *CIEL BRAIN v98 STATUS*\n"
         f"\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\n"
         f"{_esc(ai_live)}\n"
         f"  Groq key: {_esc(groq_key)}\n"
@@ -8764,6 +8769,91 @@ async def opps_cmd(u: Update, c: ContextTypes.DEFAULT_TYPE):
                 f"{_rw}\n")
     txt += f"━━━━━━━━━━━━━━━━━━━\n_/opps off to pause · sources: job boards + crypto news_"
     await u.effective_message.reply_text(txt, parse_mode="Markdown", disable_web_page_preview=True)
+
+
+def _wallet_streak(w: Dict) -> Dict:
+    """v98: score a registry wallet's measured record into a streak profile."""
+    wins = int((w or {}).get("wins", 0) or 0)
+    losses = int((w or {}).get("losses", 0) or 0)
+    resolved = wins + losses
+    rate = (wins / resolved) if resolved else 0.0
+    tokens = len((w or {}).get("tokens") or [])
+    hot = (resolved >= 3 and rate >= 0.8) or (wins >= 5 and rate >= 0.65)
+    return {"wins": wins, "losses": losses, "resolved": resolved, "rate": rate,
+            "tokens": tokens, "hot": hot, "insider": bool(hot and tokens >= 5)}
+
+
+def _hot_wallets(limit: int = 10) -> List[Dict]:
+    """v98: wallets on an unusually strong measured streak, best first."""
+    out = []
+    for addr, w in wallet_registry.items():
+        s = _wallet_streak(w)
+        if not s["hot"]:
+            continue
+        out.append({"wallet": addr, **s})
+    out.sort(key=lambda x: (-x["rate"], -x["wins"]))
+    return out[:limit]
+
+
+async def bg_hot_wallet_radar(app):
+    """v98: detect and announce wallets with unusual win streaks (insider-like), once each."""
+    await asyncio.sleep(600)
+    while True:
+        try:
+            for h in _hot_wallets(12):
+                addr = h["wallet"]
+                w = wallet_registry.get(addr) or {}
+                if w.get("hot_announced_ts"):
+                    continue
+                w["hot_announced_ts"] = time.time()
+                lab = "INSIDER-LIKE" if h["insider"] else "HOT STREAK"
+                txt = (
+                    f"\U0001f525 *{lab} WALLET DETECTED*\n"
+                    f"\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\n"
+                    f"\U0001f4cb `{addr}`\n"
+                    f"\U0001f4ca *{h['wins']}W / {h['losses']}L* \u00b7 {h['rate']*100:.0f}% win rate \u00b7 {h['tokens']} tokens seen\n"
+                    + ("\U0001f9e0 top-10 in 5+ different tokens \u2014 moves early\n" if h["insider"] else "")
+                    + "\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\n"
+                    f"_Now tracked \u2014 she alerts you with trade buttons when this wallet moves_"
+                )
+                kb = InlineKeyboardMarkup([[
+                    InlineKeyboardButton("\u26a1 Copy on GMGN", url=f"https://gmgn.ai/sol/address/{addr}"),
+                    InlineKeyboardButton("\U0001f45b Explorer", url=f"https://solscan.io/account/{addr}"),
+                ]])
+                try:
+                    await app.bot.send_message(chat_id=GROUP_CHAT_ID, text=txt,
+                                               parse_mode="Markdown",
+                                               disable_web_page_preview=True, reply_markup=kb)
+                except Exception as e:
+                    logger.warning(f"hot wallet send: {e}")
+                if addr not in tracked_wallets:
+                    tracked_wallets[addr] = {"label": "hot wallet (auto)", "by": 0, "added": time.time()}
+                await asyncio.sleep(2)
+        except Exception as e:
+            logger.error(f"[HOTWALLETS] {e}")
+        await asyncio.sleep(1800)
+
+
+async def hotwallets_cmd(u: Update, c: ContextTypes.DEFAULT_TYPE):
+    """/hotwallets \u2014 wallets on an unusual win streak (insider-like)."""
+    hot = _hot_wallets(10)
+    if not hot:
+        await u.effective_message.reply_text(
+            "\U0001f525 No hot streaks yet, Master \u2014 the registry needs a few resolved calls "
+            "before a wallet can qualify.", parse_mode="Markdown")
+        return
+    txt = "\U0001f525 *HOT WALLETS* \u2014 unusual win streaks\n"
+    rows = []
+    for i, h in enumerate(hot[:8], 1):
+        tag = "\U0001f9e0 insider-like" if h["insider"] else "\U0001f525 hot"
+        txt += (f"{i}. `{h['wallet']}`\n   {h['wins']}W/{h['losses']}L \u00b7 "
+                f"{h['rate']*100:.0f}% \u00b7 {h['tokens']} tokens \u00b7 {tag}\n")
+        rows.append([InlineKeyboardButton(f"\u26a1 Copy #{i} ({h['rate']*100:.0f}%)",
+                                          url=f"https://gmgn.ai/sol/address/{h['wallet']}")])
+        tracked_wallets.setdefault(h["wallet"], {"label": "hot wallet (auto)", "by": 0, "added": time.time()})
+    txt += "_All tracked \u2014 alerts fire when they move_"
+    await u.effective_message.reply_text(txt, parse_mode="Markdown",
+                                         reply_markup=InlineKeyboardMarkup(rows))
 
 
 async def bg_wallet_tracker(app):
@@ -11300,6 +11390,7 @@ async def post_init(app: Application):
     BotCommand("dash",          "📊 Dashboard (Mini App)"),
     BotCommand("copytrade",     "⚡ Copy-trade proven wallets"),
     BotCommand("opps",          "🎁 Airdrops · jobs · giveaways"),
+    BotCommand("hotwallets",    "🔥 Wallets on a win streak"),
         BotCommand("voice",         "🎤 Toggle Ciel voice notes"),
         BotCommand("commentary",    "📡 Toggle macro commentary"),
         BotCommand("backtest",      "📊 Simulate aping every call"),
@@ -11399,6 +11490,7 @@ async def post_init(app: Application):
     BotCommand("dash",      "📊 Dashboard (Mini App)"),
     BotCommand("copytrade", "⚡ Copy-trade proven wallets"),
     BotCommand("opps",      "🎁 Airdrops · jobs · giveaways"),
+    BotCommand("hotwallets","🔥 Wallets on a win streak"),
         BotCommand("voice",     "🎤 Toggle Ciel voice notes"),
         BotCommand("commentary", "📡 Toggle macro commentary"),
         BotCommand("sentiment", "😤 Market mood"),
@@ -11441,7 +11533,7 @@ async def post_init(app: Application):
     except Exception as e:
         logger.warning(f"set_chat_menu_button: {e}")
     logger.info(
-        f"💠 Ciel Brain v97 ready — "
+        f"💠 Ciel Brain v98 ready — "
         f"Groq: {'✅' if GROQ_API_KEY else '❌'} | "
         f"Gemini: {'✅' if GEMINI_API_KEY else '❌'} | "
         f"Group alerts: {'✅ '+str(GROUP_CHAT_ID) if GROUP_CHAT_ID != 0 else '❌ set GROUP_CHAT_ID'}"
@@ -12019,6 +12111,7 @@ def main():
         ("dash", dash_cmd),
         ("copytrade", copytrade_cmd),
         ("opps", opps_cmd),
+        ("hotwallets", hotwallets_cmd),
         ("callers", callers_cmd), ("crowd", crowd_cmd),
         ("setfilters", setfilters_cmd), ("mirror", mirror_cmd),
     ]
@@ -12040,6 +12133,7 @@ def main():
             asyncio.create_task(bg_state_saver(app))
             asyncio.create_task(bg_state_backup(app))
             asyncio.create_task(bg_opportunity_radar(app))
+            asyncio.create_task(bg_hot_wallet_radar(app))
             asyncio.create_task(bg_main_scanner(app))
             asyncio.create_task(bg_followup_tracker(app))
             asyncio.create_task(bg_established_scanner(app))
